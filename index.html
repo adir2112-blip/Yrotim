@@ -580,6 +580,17 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
       </div>
     </div>
 
+    <!-- treated period -->
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1rem;align-items:center;">
+      <span style="font-size:13px;color:var(--text2);font-weight:500;">טיפולים לתקופה:</span>
+      <button class="filter-chip" id="amp-today"     onclick="setAgentMgrPeriod('today')">היום</button>
+      <button class="filter-chip" id="amp-yesterday" onclick="setAgentMgrPeriod('yesterday')">אתמול</button>
+      <button class="filter-chip" id="amp-week"      onclick="setAgentMgrPeriod('week')">השבוע</button>
+      <button class="filter-chip active" id="amp-month" onclick="setAgentMgrPeriod('month')">החודש</button>
+      <button class="filter-chip" id="amp-date"      onclick="setAgentMgrPeriod('date')">תאריך</button>
+      <input type="date" id="am-date" onchange="setAgentMgrPeriod('date')" style="padding:6px 10px;border:1px solid var(--border2);border-radius:20px;font-size:13px;font-family:'Heebo',sans-serif;background:var(--bg2);color:var(--text2);">
+    </div>
+
     <!-- summary cards -->
     <div class="summary-row" id="agents-summary-cards" style="margin-bottom:1.25rem;"></div>
 
@@ -792,6 +803,31 @@ let quotas = {};
 const PAGE_SIZE = 50;
 let currentPage = 1;
 
+// Supabase מחזיר עד 1000 שורות לבקשה — שולף את כל הדפים
+async function sbAll(build) {
+  const size = 1000;
+  let all = [], from = 0;
+  while (true) {
+    const {data, error} = await build().order('id').range(from, from+size-1); // id = סדר יציב בין דפים
+    if (error || !data) break;
+    all = all.concat(data);
+    if (data.length < size) break;
+    from += size;
+  }
+  return all;
+}
+
+// תאריך מקומי בפורמט YYYY-MM-DD
+function localDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+// טווח יום מלא (שעון מקומי) עבור YYYY-MM-DD
+function dayRange(dateVal) {
+  const [y,m,d] = dateVal.split('-').map(Number);
+  return { from: new Date(y,m-1,d,0,0,0,0).toISOString(), to: new Date(y,m-1,d,23,59,59,999).toISOString() };
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   sb = window.supabase.createClient(SB_URL, SB_KEY);
   // Load agents for login list
@@ -987,11 +1023,11 @@ async function loadRecords(silent=false) {
   if (!silent) { document.getElementById('tbl-loading').style.display='block'; document.getElementById('main-table').style.display='none'; }
   // Load all pending + closed from last 15 days only
   const cutoff = new Date(Date.now() - 15*86400000).toISOString();
-  const [{data: pending}, {data: closed}] = await Promise.all([
-    sb.from('yirutim').select('*').eq('status','טרם טופל').order('created_at',{ascending:false}),
-    sb.from('yirutim').select('*').neq('status','טרם טופל').gte('created_at', cutoff).order('created_at',{ascending:false})
+  const [pending, closed] = await Promise.all([
+    sbAll(() => sb.from('yirutim').select('*').eq('status','טרם טופל').order('created_at',{ascending:false})),
+    sbAll(() => sb.from('yirutim').select('*').neq('status','טרם טופל').gte('created_at', cutoff).order('created_at',{ascending:false}))
   ]);
-  records = [...(pending||[]), ...(closed||[])];
+  records = [...pending, ...closed];
   if (records.length>0 && !('status_changed_at' in records[0])) {
     document.getElementById('migration-notice').style.display='flex';
   }
@@ -1175,28 +1211,68 @@ let agentMgrFilter = 'all';
 let agentToDelete = null;
 let agentMgrSort = {col:'name', dir:1};
 
+let agentMgrPeriod = 'month';
+
+function getAgentMgrRange() {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  switch (agentMgrPeriod) {
+    case 'today':     return { from: today, to: now };
+    case 'yesterday': return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate()-1), to: new Date(today.getTime()-1) };
+    case 'week':      return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate()-today.getDay()), to: now }; // מיום ראשון
+    case 'date': {
+      const v = document.getElementById('am-date')?.value;
+      if (v) { const r = dayRange(v); return { from: new Date(r.from), to: new Date(r.to) }; }
+      return { from: today, to: now };
+    }
+    default:          return { from: new Date(today.getFullYear(), today.getMonth(), 1), to: now };
+  }
+}
+
+function getAgentMgrPeriodLabel() {
+  const labels = { today:'היום', yesterday:'אתמול', week:'השבוע', month:'החודש' };
+  if (agentMgrPeriod === 'date') {
+    const v = document.getElementById('am-date')?.value;
+    return v ? 'ב-' + v.split('-').reverse().join('.') : 'בתאריך';
+  }
+  return labels[agentMgrPeriod];
+}
+
+function setAgentMgrPeriod(p) {
+  agentMgrPeriod = p;
+  if (p === 'date' && !document.getElementById('am-date').value) {
+    document.getElementById('am-date').value = localDateStr(new Date());
+  }
+  loadAgentTreatedCounts();
+}
+
+async function loadAgentTreatedCounts() {
+  ['today','yesterday','week','month','date'].forEach(k=>{
+    const el=document.getElementById('amp-'+k);
+    if(el) el.className='filter-chip'+(agentMgrPeriod===k?' active':'');
+  });
+  const {from, to} = getAgentMgrRange();
+  const hist = await sbAll(() => sb.from('yirutim_history')
+    .select('agent_name').gte('changed_at', from.toISOString()).lte('changed_at', to.toISOString()).eq('new_status','טופל'));
+  const counts = {};
+  hist.forEach(h=>{ if(h.agent_name) counts[h.agent_name]=(counts[h.agent_name]||0)+1; });
+  allAgents.forEach(a => { a._treated = counts[a.name]||0; });
+  renderAgentsMgr();
+}
+
 async function loadAgentsMgr() {
   const {data} = await sb.from('agents').select('*').order('name');
   allAgents = data || [];
 
-  // this month treated counts
-  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
-  const {data: histMonth} = await sb.from('yirutim_history')
-    .select('agent_name').gte('changed_at', monthStart.toISOString()).eq('new_status','טופל');
-  const counts = {};
-  (histMonth||[]).forEach(h=>{ if(h.agent_name) counts[h.agent_name]=(counts[h.agent_name]||0)+1; });
-
   // last login (last history entry per agent)
-  const {data: histLast} = await sb.from('yirutim_history')
-    .select('agent_name,changed_at').not('agent_name','is',null).order('changed_at',{ascending:false});
-  const lastLogin = {};
-  (histLast||[]).forEach(h=>{ if(h.agent_name && !lastLogin[h.agent_name]) lastLogin[h.agent_name]=h.changed_at; });
-
-  allAgents.forEach(a => {
-    a._treated  = counts[a.name]||0;
-    a._lastLogin = lastLogin[a.name]||null;
+  const lastRows = await Promise.all(allAgents.map(a =>
+    sb.from('yirutim_history').select('changed_at').eq('agent_name', a.name)
+      .order('changed_at',{ascending:false}).limit(1)
+  ));
+  allAgents.forEach((a,i) => {
+    a._lastLogin = lastRows[i].data?.[0]?.changed_at || null;
   });
-  renderAgentsMgr();
+  await loadAgentTreatedCounts();
 }
 
 function setAgentMgrFilter(f) {
@@ -1240,12 +1316,13 @@ function renderAgentsMgr() {
 
   // summary cards (feature 8)
   const topAgent = [...allAgents].sort((a,b)=>b._treated-a._treated)[0];
+  const periodLabel = getAgentMgrPeriodLabel();
   document.getElementById('agents-summary-cards').innerHTML=`
     <div class="s-card"><div class="s-label">סה"כ נציגים</div><div class="s-val c-gray">${allAgents.length}</div></div>
     <div class="s-card"><div class="s-label">פעילים</div><div class="s-val c-green">${active}</div></div>
     <div class="s-card"><div class="s-label">מושבתים</div><div class="s-val c-gray">${allAgents.length-active}</div></div>
-    <div class="s-card"><div class="s-label">טיפולים החודש (סה"כ)</div><div class="s-val c-blue">${totalT}</div></div>
-    ${topAgent&&topAgent._treated>0?`<div class="s-card"><div class="s-label">מוביל החודש</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${topAgent.name}</div><div class="s-sub">${topAgent._treated} טיפולים</div></div>`:''}
+    <div class="s-card"><div class="s-label">טיפולים ${periodLabel} (סה"כ)</div><div class="s-val c-blue">${totalT}</div></div>
+    ${topAgent&&topAgent._treated>0?`<div class="s-card"><div class="s-label">מוביל ${periodLabel}</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${topAgent.name}</div><div class="s-sub">${topAgent._treated} טיפולים</div></div>`:''}
   `;
 
   const container = document.getElementById('agents-mgr-list');
@@ -1259,7 +1336,7 @@ function renderAgentsMgr() {
         <div onclick="sortAgentsMgr('name')">שם ${arrow('name')}</div>
         <div>PIN</div>
         <div>פעילויות</div>
-        <div onclick="sortAgentsMgr('_treated')" style="text-align:center">טיפולים החודש ${arrow('_treated')}</div>
+        <div onclick="sortAgentsMgr('_treated')" style="text-align:center">טיפולים ${periodLabel} ${arrow('_treated')}</div>
         <div>כניסה אחרונה</div>
         <div onclick="sortAgentsMgr('active')">סטטוס ${arrow('active')}</div>
         <div>פעולות</div>
@@ -1345,14 +1422,15 @@ function openAddAgent(){document.getElementById('modal-add-agent').classList.add
 
 function exportAgentsExcel() {
   if(!allAgents.length){toast('אין נציגים לייצוא');return;}
+  const treatedCol='טיפולים '+getAgentMgrPeriodLabel();
   const rows=allAgents.map((a,i)=>({
     '#':i+1,'שם':a.name,'PIN':a.pin,
     'פעילויות':(a.depts||[]).join(', '),
     'סטטוס':a.active?'פעיל':'מושבת',
-    'טיפולים החודש':a._treated||0,
+    [treatedCol]:a._treated||0,
     'כניסה אחרונה':a._lastLogin?new Date(a._lastLogin).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit'}):'—'
   }));
-  const ws=XLSX.utils.json_to_sheet(rows,{header:['#','שם','PIN','פעילויות','סטטוס','טיפולים החודש','כניסה אחרונה']});
+  const ws=XLSX.utils.json_to_sheet(rows,{header:['#','שם','PIN','פעילויות','סטטוס',treatedCol,'כניסה אחרונה']});
   ws['!cols']=[{wch:4},{wch:22},{wch:8},{wch:40},{wch:10},{wch:16},{wch:14}];
   const wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'נציגים');
@@ -1435,13 +1513,11 @@ async function loadAgentPerf() {
 
   const { from, to } = getPerfDates();
 
-  const { data: hist } = await sb.from('yirutim_history')
+  perfData = await sbAll(() => sb.from('yirutim_history')
     .select('agent_name, new_status, activity, changed_at')
     .gte('changed_at', from.toISOString())
     .lte('changed_at', to.toISOString())
-    .not('agent_name', 'is', null);
-
-  perfData = hist || [];
+    .not('agent_name', 'is', null));
 
   // group by agent
   const agentMap = {};
@@ -1525,12 +1601,11 @@ async function loadInterceptorPerf() {
   if (!tableEl) return;
   tableEl.innerHTML = '<div class="loading"><div class="spinner"></div>טוען...</div>';
   const { from, to } = getPerfDates();
-  const { data: intData } = await sb.from('yirutim')
+  const rows_raw = await sbAll(() => sb.from('yirutim')
     .select('intercepted_by, activity')
     .gte('created_at', from.toISOString())
     .lte('created_at', to.toISOString())
-    .not('intercepted_by', 'is', null);
-  const rows_raw = intData || [];
+    .not('intercepted_by', 'is', null));
   const map = {};
   rows_raw.forEach(r => {
     if (!map[r.intercepted_by]) map[r.intercepted_by] = { name: r.intercepted_by, total: 0 };
@@ -1893,13 +1968,15 @@ async function renderHistory() {
   const clean=q.replace(/[\s\-]/g,'');
 
   // Search history table
-  const {data:histData} = await sb.from('yirutim_history').select('*')
-    .order('changed_at',{ascending:false});
-  const histRows = (histData||[]).filter(r => r.phone && r.phone.replace(/[\s\-]/g,'').includes(clean));
+  const like = `%${clean.replace(/[%_,()]/g,'')}%`;
+  const histData = await sbAll(() => sb.from('yirutim_history').select('*')
+    .ilike('phone', like).order('changed_at',{ascending:false}));
+  const histRows = histData.filter(r => r.phone && r.phone.replace(/[\s\-]/g,'').includes(clean));
 
   // Also search main yirutim table for matching records (as base info)
-  const {data:mainData} = await sb.from('yirutim').select('*').order('created_at',{ascending:false});
-  const mainRows = (mainData||[]).filter(r => r.phone && r.phone.replace(/[\s\-]/g,'').includes(clean));
+  const mainData = await sbAll(() => sb.from('yirutim').select('*')
+    .ilike('phone', like).order('created_at',{ascending:false}));
+  const mainRows = mainData.filter(r => r.phone && r.phone.replace(/[\s\-]/g,'').includes(clean));
 
   const statusBadge=s=>s==='טופל'?`<span class="badge b-done"><span class="badge-dot"></span>טופל</span>`:
     s==='אין מענה'?`<span class="badge b-miss"><span class="badge-dot"></span>אין מענה</span>`:
@@ -2251,29 +2328,60 @@ function exportExcel(){
 
 // ---- DAILY REPORT ----
 function setDailyToday() {
-  const today = new Date().toISOString().split('T')[0];
-  document.getElementById('daily-date').value = today;
+  document.getElementById('daily-date').value = localDateStr(new Date());
   renderDaily();
+}
+
+let dailyResolved = [];
+
+function toggleDailyActivity(i) {
+  const el = document.getElementById('daily-detail-'+i);
+  const arrow = document.getElementById('daily-arrow-'+i);
+  if (!el) return;
+  if (el.style.display !== 'none') { el.style.display='none'; if(arrow) arrow.textContent='◂'; return; }
+  const act = ACTIVITIES[i];
+  const map = {};
+  dailyResolved.filter(r=>r.activity===act).forEach(r=>{
+    const name = r.agent_name || 'מנהל / לא ידוע';
+    if (!map[name]) map[name] = {name, done:0, miss:0};
+    if (r.new_status==='טופל') map[name].done++;
+    if (r.new_status==='אין מענה') map[name].miss++;
+  });
+  const list = Object.values(map).map(a=>({...a,total:a.done+a.miss})).sort((a,b)=>b.total-a.total);
+  const cols = 'grid-template-columns:1.6fr 100px 100px 100px';
+  const cell = 'padding:8px 12px;font-size:14px';
+  el.innerHTML = !list.length
+    ? `<div style="padding:12px 16px;font-size:13px;color:var(--text3)">אין טיפולים בפעילות זו בתאריך הנבחר</div>`
+    : `<div style="display:grid;${cols};font-size:12px;font-weight:700;color:var(--text3);border-bottom:1px solid var(--border)">
+        <div style="${cell};font-size:12px">נציג</div>
+        <div style="${cell};font-size:12px;text-align:center">טופלו</div>
+        <div style="${cell};font-size:12px;text-align:center">אין מענה</div>
+        <div style="${cell};font-size:12px;text-align:center">סה"כ טיפולים</div>
+      </div>
+      ${list.map(a=>`
+      <div style="display:grid;${cols};border-bottom:1px solid var(--border)">
+        <div style="${cell};font-weight:600">👤 ${a.name}</div>
+        <div style="${cell};text-align:center"><span class="num-green">${a.done}</span></div>
+        <div style="${cell};text-align:center"><span class="num-gray">${a.miss}</span></div>
+        <div style="${cell};text-align:center;font-weight:700;color:var(--text2)">${a.total}</div>
+      </div>`).join('')}`;
+  el.style.display='block';
+  if(arrow) arrow.textContent='▾';
 }
 
 async function renderDaily() {
   const dateVal = document.getElementById('daily-date').value;
   if (!dateVal) return;
-  const dateLabel = new Date(dateVal).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'numeric'});
+  const dateLabel = dateVal.split('-').reverse().join('.');
+  const {from: dayStart, to: dayEnd} = dayRange(dateVal);
 
-  // Fetch added on this date from yirutim table — Israel UTC+3
-  const dayStart = dateVal + 'T00:00:00.000+03:00';
-  const dayEnd   = dateVal + 'T23:59:59.999+03:00';
-
-  const [{data: added}, {data: resolved}] = await Promise.all([
-    sb.from('yirutim').select('*').gte('created_at', dayStart).lte('created_at', dayEnd),
-    sb.from('yirutim_history').select('*')
+  const [addedRows, resolvedRows] = await Promise.all([
+    sbAll(() => sb.from('yirutim').select('*').gte('created_at', dayStart).lte('created_at', dayEnd)),
+    sbAll(() => sb.from('yirutim_history').select('*')
       .gte('changed_at', dayStart).lte('changed_at', dayEnd)
-      .neq('new_status','טרם טופל')
+      .neq('new_status','טרם טופל'))
   ]);
-
-  const addedRows = added || [];
-  const resolvedRows = resolved || [];
+  dailyResolved = resolvedRows;
 
   // Summary cards
   const totalAdded = addedRows.length;
@@ -2304,7 +2412,7 @@ async function renderDaily() {
       <div class="st-cell" style="text-align:center;color:var(--text);font-weight:800;font-size:13px;">⚡ טרם טופל</div>
       <div class="st-cell" style="text-align:center">סה"כ</div>
     </div>
-    ${rows.map(r=>{
+    ${rows.map((r,i)=>{
       const wc = r.pending<=20
         ? {bg:'#eaf7f1',border:'#17a96e',color:'#0d6e47',shadow:'0 0 0 2px rgba(23,169,110,0.2)'}
         : r.pending<=40
@@ -2315,14 +2423,15 @@ async function renderDaily() {
         ${r.pending>40?`<div style="font-size:10px;font-weight:700;color:${wc.color};margin-top:2px;">⚠️ עומס</div>`:r.pending>20?`<div style="font-size:10px;color:${wc.color};margin-top:2px;">⚠ גבוה</div>`:''}
       </div>`;
       return `
-    <div class="st-row" style="grid-template-columns:1.6fr 100px 100px 100px 100px 100px">
-      <div class="st-cell"><div class="activity-name">${r.act}</div></div>
+    <div class="st-row" style="grid-template-columns:1.6fr 100px 100px 100px 100px 100px;cursor:pointer" onclick="toggleDailyActivity(${i})" title="לחץ לפירוט לפי נציג">
+      <div class="st-cell"><div class="activity-name"><span id="daily-arrow-${i}" style="color:var(--accent);margin-left:6px">◂</span>${r.act}</div></div>
       <div class="st-cell" style="text-align:center"><span class="num-blue">${r.added}</span></div>
       <div class="st-cell" style="text-align:center"><span class="num-green">${r.done}</span></div>
       <div class="st-cell" style="text-align:center"><span class="num-gray">${r.miss}</span></div>
       ${pendingCell}
       <div class="st-cell" style="text-align:center;font-weight:600;color:var(--text2)">${r.total}</div>
-    </div>`;
+    </div>
+    <div id="daily-detail-${i}" style="display:none;background:var(--bg3);border-bottom:1px solid var(--border);padding:4px 24px 8px"></div>`;
     }).join('')}
     <div class="st-row" style="grid-template-columns:1.6fr 100px 100px 100px 100px 100px;background:var(--bg3)">
       <div class="st-cell" style="font-weight:700;color:var(--text)">סה"כ</div>
@@ -2338,12 +2447,12 @@ async function renderDaily() {
 function exportDailyExcel() {
   const dateVal = document.getElementById('daily-date').value;
   if (!dateVal) { toast('בחר תאריך תחילה'); return; }
-  const dateLabel = new Date(dateVal).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'numeric'});
-  const dayStart = dateVal+'T00:00:00.000+03:00', dayEnd = dateVal+'T23:59:59.999+03:00';
+  const dateLabel = dateVal.split('-').reverse().join('.');
+  const {from: dayStart, to: dayEnd} = dayRange(dateVal);
   Promise.all([
-    sb.from('yirutim').select('*').gte('created_at',dayStart).lte('created_at',dayEnd),
-    sb.from('yirutim_history').select('*').gte('changed_at',dayStart).lte('changed_at',dayEnd).neq('new_status','טרם טופל')
-  ]).then(([{data:added},{data:resolved}])=>{
+    sbAll(() => sb.from('yirutim').select('*').gte('created_at',dayStart).lte('created_at',dayEnd)),
+    sbAll(() => sb.from('yirutim_history').select('*').gte('changed_at',dayStart).lte('changed_at',dayEnd).neq('new_status','טרם טופל'))
+  ]).then(([added,resolved])=>{
     const rows = ACTIVITIES.map((act,i)=>({
       '#':i+1,'פעילות':act,
       'יירוטים שנוספו':(added||[]).filter(r=>r.activity===act).length,
