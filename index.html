@@ -587,6 +587,7 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
       <button class="filter-chip" id="amp-yesterday" onclick="setAgentMgrPeriod('yesterday')">אתמול</button>
       <button class="filter-chip" id="amp-week"      onclick="setAgentMgrPeriod('week')">השבוע</button>
       <button class="filter-chip active" id="amp-month" onclick="setAgentMgrPeriod('month')">החודש</button>
+      <button class="filter-chip" id="amp-lastmonth" onclick="setAgentMgrPeriod('lastmonth')">חודש שעבר</button>
       <button class="filter-chip" id="amp-date"      onclick="setAgentMgrPeriod('date')">תאריך</button>
       <input type="date" id="am-date" onchange="setAgentMgrPeriod('date')" style="padding:6px 10px;border:1px solid var(--border2);border-radius:20px;font-size:13px;font-family:'Heebo',sans-serif;background:var(--bg2);color:var(--text2);">
     </div>
@@ -1220,6 +1221,7 @@ function getAgentMgrRange() {
     case 'today':     return { from: today, to: now };
     case 'yesterday': return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate()-1), to: new Date(today.getTime()-1) };
     case 'week':      return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate()-today.getDay()), to: now }; // מיום ראשון
+    case 'lastmonth': return { from: new Date(today.getFullYear(), today.getMonth()-1, 1), to: new Date(new Date(today.getFullYear(), today.getMonth(), 1).getTime()-1) };
     case 'date': {
       const v = document.getElementById('am-date')?.value;
       if (v) { const r = dayRange(v); return { from: new Date(r.from), to: new Date(r.to) }; }
@@ -1230,7 +1232,7 @@ function getAgentMgrRange() {
 }
 
 function getAgentMgrPeriodLabel() {
-  const labels = { today:'היום', yesterday:'אתמול', week:'השבוע', month:'החודש' };
+  const labels = { today:'היום', yesterday:'אתמול', week:'השבוע', month:'החודש', lastmonth:'חודש שעבר' };
   if (agentMgrPeriod === 'date') {
     const v = document.getElementById('am-date')?.value;
     return v ? 'ב-' + v.split('-').reverse().join('.') : 'בתאריך';
@@ -1247,7 +1249,7 @@ function setAgentMgrPeriod(p) {
 }
 
 async function loadAgentTreatedCounts() {
-  ['today','yesterday','week','month','date'].forEach(k=>{
+  ['today','yesterday','week','month','lastmonth','date'].forEach(k=>{
     const el=document.getElementById('amp-'+k);
     if(el) el.className='filter-chip'+(agentMgrPeriod===k?' active':'');
   });
