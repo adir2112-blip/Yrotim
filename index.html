@@ -2129,8 +2129,9 @@ async function saveAdd() {
   } catch(e) { dup = records.find(samePhone) || null; }
   if (!dup) dup = records.find(samePhone) || null;
   if (dup){
-    const dt=new Date(dup.created_at).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit'});
-    document.getElementById('dup-info').innerHTML=`<div><strong>שם:</strong> ${dup.name}</div><div><strong>טלפון:</strong> ${dup.phone}</div><div><strong>פעילות:</strong> ${dup.activity}</div><div><strong>תאריך:</strong> ${dt}</div>`;
+    const dupD=new Date(dup.created_at);
+    const dt=dupD.toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit'})+' · '+dupD.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
+    document.getElementById('dup-info').innerHTML=`<div><strong>שם:</strong> ${dup.name}</div><div><strong>טלפון:</strong> ${dup.phone}</div><div><strong>פעילות:</strong> ${dup.activity}</div><div><strong>תאריך ושעה:</strong> ${dt}</div>`;
     closeAdd(); document.getElementById('modal-dup').classList.add('open'); return;
   }
   const priority = document.querySelector('input[name="priority"]:checked')?.value || 'רגילה';
