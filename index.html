@@ -305,13 +305,23 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
 .ld-title{font-size:15px;font-weight:700;color:var(--text);margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;}
 .ld-title small{font-size:12px;font-weight:500;color:var(--text3);}
 .ld-acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:12px;margin-bottom:16px;}
-.ld-act{background:var(--bg2);border:1px solid var(--border);border-top:5px solid var(--c);border-radius:14px;padding:14px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);transition:transform .15s;}
+.ld-act{background:var(--bg2);border:1px solid var(--border);border-top:5px solid var(--c);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--shadow);transition:transform .15s;}
 .ld-act:hover{transform:translateY(-2px);box-shadow:var(--shadow-md);}
 .ld-act .a-name{font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;}
 .ld-act .a-wait{font-size:30px;font-weight:700;line-height:1;}
 .ld-act .a-wait span{font-size:12px;font-weight:500;color:var(--text3);margin-right:4px;}
 .ld-act .a-meta{font-size:12px;color:var(--text2);margin-top:6px;line-height:1.5;}
-.ld-chip{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;margin-top:5px;}
+.ld-act .a-top{display:flex;gap:12px;align-items:center;}
+.ld-age{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:10px;padding:8px 12px;border:2px solid;}
+.ld-age .lbl{font-size:13px;font-weight:600;}
+.ld-age .val{font-size:20px;font-weight:800;line-height:1.1;white-space:nowrap;}
+.ld-status{display:flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:10px 12px;font-size:17px;font-weight:800;letter-spacing:.02em;}
+.ld-st-ok{background:linear-gradient(135deg,#16a34a,#22c55e);color:#fff;box-shadow:0 4px 12px rgba(22,163,74,.35);}
+.ld-st-high{background:linear-gradient(135deg,#d97706,#fbbf24);color:#fff;box-shadow:0 4px 12px rgba(217,119,6,.35);}
+.ld-st-load{background:linear-gradient(135deg,#dc2626,#f87171);color:#fff;box-shadow:0 4px 12px rgba(220,38,38,.35);}
+.ld-st-sla{background:linear-gradient(135deg,#b91c1c,#ef4444);color:#fff;font-size:18px;animation:ldSla 1.2s ease-in-out infinite;}
+@keyframes ldSla{0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,.7);transform:scale(1)}50%{box-shadow:0 0 0 8px rgba(220,38,38,0);transform:scale(1.03)}}
+.ld-act.has-sla{border-color:#ef4444;border-width:2px;border-top-width:5px;background:#fff7f7;}
 .ld-grid{display:grid;grid-template-columns:1.7fr 1fr;gap:16px;margin-bottom:16px;}
 @media(max-width:900px){.ld-grid{grid-template-columns:1fr;}}
 .ld-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text2);}
@@ -1958,24 +1968,39 @@ function drawLiveDash() {
     const sla = slaList.filter(r=>r.activity===act).length;
     const pct = (d+m+w.length) ? Math.round((d+m)/(d+m+w.length)*100) : 100;
     const waitColor = w.length>40?'#dc2626':w.length>20?'#d97706':'#0d6e47';
-    let oldest='';
+    // Oldest waiting — critical, very prominent
+    let ageBox='';
     if (w.length){
       const o = w.reduce((x,y)=>new Date(x.created_at)<new Date(y.created_at)?x:y);
       const days = Math.floor((Date.now()-new Date(o.created_at))/86400000);
-      oldest = `הוותיק: ${days===0?'היום':days===1?'אתמול':days+' ימים'}`;
+      const hrs = Math.floor((Date.now()-new Date(o.created_at))/3600000);
+      const overdue = calcBusinessHours(new Date(o.created_at))>SLA_HOURS;
+      const txt = days===0 ? `${hrs} שעות` : days===1 ? 'יום אחד' : `${days} ימים`;
+      const st = overdue ? {bg:'#fee2e2',bd:'#dc2626',c:'#b91c1c'}
+        : days>=3 ? {bg:'#ffedd5',bd:'#ea580c',c:'#9a3412'}
+        : days>=1 ? {bg:'#fef9c3',bd:'#ca8a04',c:'#854d0e'}
+        : {bg:'#dcfce7',bd:'#16a34a',c:'#166534'};
+      ageBox = `<div class="ld-age" style="background:${st.bg};border-color:${st.bd};color:${st.c}">
+        <span class="lbl">⏱️ הוותיק ממתין</span><span class="val">${txt}</span></div>`;
+    } else {
+      ageBox = `<div class="ld-age" style="background:#dcfce7;border-color:#16a34a;color:#166534">
+        <span class="lbl">⏱️ הוותיק ממתין</span><span class="val">אין ממתינים</span></div>`;
     }
-    const chip = sla ? `<span class="ld-chip" style="background:#fee2e2;color:#b91c1c">🚨 ${sla} חריגות SLA</span>`
-      : w.length>40 ? `<span class="ld-chip" style="background:#fff0f0;color:#b91c1c">עומס</span>`
-      : w.length>20 ? `<span class="ld-chip" style="background:#fff8ec;color:#92400e">גבוה</span>`
-      : `<span class="ld-chip" style="background:#eaf7f1;color:#0d6e47">תקין</span>`;
-    return `<div class="ld-act" style="--c:${color}">
-      ${ldDonut(pct,color)}
-      <div style="min-width:0">
-        <div class="a-name">${ldEsc(act)}</div>
-        <div class="a-wait" style="color:${waitColor}">${w.length}<span>ממתינים</span></div>
-        <div class="a-meta">היום: נוספו ${a} · טופלו ${d} · אין מענה ${m}${oldest?'<br>'+oldest:''}</div>
-        ${chip}
+    const status = sla ? `<div class="ld-status ld-st-sla">🚨 ${sla} חריגות SLA</div>`
+      : w.length>40 ? `<div class="ld-status ld-st-load">🔥 עומס</div>`
+      : w.length>20 ? `<div class="ld-status ld-st-high">⚡ גבוה</div>`
+      : `<div class="ld-status ld-st-ok">✔ תקין</div>`;
+    return `<div class="ld-act${sla?' has-sla':''}" style="--c:${color}">
+      <div class="a-top">
+        ${ldDonut(pct,color)}
+        <div style="min-width:0">
+          <div class="a-name">${ldEsc(act)}</div>
+          <div class="a-wait" style="color:${waitColor}">${w.length}<span>ממתינים</span></div>
+          <div class="a-meta">היום: נוספו ${a} · טופלו ${d} · אין מענה ${m}</div>
+        </div>
       </div>
+      ${ageBox}
+      ${status}
     </div>`;
   }).join('');
 
