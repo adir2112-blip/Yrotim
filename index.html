@@ -509,15 +509,14 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;flex-wrap:wrap;gap:12px;">
       <div>
         <div style="font-size:19px;font-weight:700;color:var(--text);margin-bottom:3px;">דוח יומי</div>
-        <div style="font-size:14px;color:var(--text3);">כמות יירוטים שנוספו וטופלו לפי תאריך ופעילות</div>
+        <div style="font-size:14px;color:var(--text3);">כמות יירוטים שנוספו וטופלו לפי טווח תאריכים ופעילות</div>
       </div>
       <div style="display:flex;align-items:center;gap:10px;">
-        <label style="font-size:14px;color:var(--text2);font-weight:500;">תאריך:</label>
-        <input type="date" id="daily-date" onchange="renderDaily()" style="padding:8px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;font-family:'Heebo',sans-serif;background:var(--bg2);color:var(--text);box-shadow:var(--shadow);">
-        <button class="btn" onclick="setDailyToday()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-          היום
-        </button>
+        <select id="daily-preset" onchange="applyDailyPreset()" style="padding:8px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;font-family:'Heebo',sans-serif;background:var(--bg2);color:var(--text);box-shadow:var(--shadow);cursor:pointer;"></select>
+        <label style="font-size:14px;color:var(--text2);font-weight:500;">מתאריך:</label>
+        <input type="date" id="daily-from" onchange="onDailyDateChange()" style="padding:8px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;font-family:'Heebo',sans-serif;background:var(--bg2);color:var(--text);box-shadow:var(--shadow);">
+        <label style="font-size:14px;color:var(--text2);font-weight:500;">עד תאריך:</label>
+        <input type="date" id="daily-to" onchange="onDailyDateChange()" style="padding:8px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;font-family:'Heebo',sans-serif;background:var(--bg2);color:var(--text);box-shadow:var(--shadow);">
         <button class="btn success" onclick="exportDailyExcel()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
           ייצוא לאקסל
@@ -2336,9 +2335,85 @@ function exportExcel(){
 }
 
 // ---- DAILY REPORT ----
-function setDailyToday() {
-  document.getElementById('daily-date').value = localDateStr(new Date());
+const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+
+// Presets for the daily report: key -> [from Date, to Date]
+function dailyPresetRange(key) {
+  const now = new Date();
+  const day = n => new Date(now.getFullYear(), now.getMonth(), now.getDate()-n);
+  const monthBack = n => [new Date(now.getFullYear(), now.getMonth()-n, 1), new Date(now.getFullYear(), now.getMonth()-n+1, 0)];
+  switch (key) {
+    case 'today':     return [day(0), day(0)];
+    case 'yesterday': return [day(1), day(1)];
+    case 'dby':       return [day(2), day(2)];
+    case 'last7':     return [day(6), day(0)];
+    case 'last30':    return [day(29), day(0)];
+    case 'month':     return [new Date(now.getFullYear(), now.getMonth(), 1), day(0)];
+    case 'm1': return monthBack(1);
+    case 'm2': return monthBack(2);
+    case 'm3': return monthBack(3);
+    case 'm4': return monthBack(4);
+    case 'm5': return monthBack(5);
+    case 'm6': return monthBack(6);
+    case 'year':      return [new Date(now.getFullYear(), 0, 1), day(0)];
+  }
+  return null;
+}
+
+function buildDailyPresets() {
+  const sel = document.getElementById('daily-preset');
+  if (sel.options.length) return;
+  const now = new Date();
+  const mName = n => HEB_MONTHS[new Date(now.getFullYear(), now.getMonth()-n, 1).getMonth()];
+  const opts = [
+    ['today','היום'], ['yesterday','אתמול'], ['dby','שלשום'],
+    ['last7','7 ימים אחרונים'], ['last30','30 ימים אחרונים'],
+    ['month',`החודש (${mName(0)})`],
+    ['m1',`חודש קודם (${mName(1)})`],
+    ['m2',`לפני חודשיים (${mName(2)})`],
+    ['m3',`לפני 3 חודשים (${mName(3)})`],
+    ['m4',`לפני 4 חודשים (${mName(4)})`],
+    ['m5',`לפני 5 חודשים (${mName(5)})`],
+    ['m6',`לפני 6 חודשים (${mName(6)})`],
+    ['year',`מתחילת השנה (${now.getFullYear()})`],
+    ['custom','טווח מותאם אישית']
+  ];
+  sel.innerHTML = opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+}
+
+function applyDailyPreset() {
+  const key = document.getElementById('daily-preset').value;
+  const r = dailyPresetRange(key);
+  if (r) {
+    document.getElementById('daily-from').value = localDateStr(r[0]);
+    document.getElementById('daily-to').value = localDateStr(r[1]);
+  }
   renderDaily();
+}
+
+function onDailyDateChange() {
+  const f = document.getElementById('daily-from'), t = document.getElementById('daily-to');
+  if (f.value && t.value && f.value > t.value) { const x=f.value; f.value=t.value; t.value=x; }
+  document.getElementById('daily-preset').value = 'custom';
+  renderDaily();
+}
+
+// {from,to ISO, fromVal,toVal, label} for the selected daily-report range
+function getDailyRange() {
+  let fromVal = document.getElementById('daily-from').value;
+  let toVal = document.getElementById('daily-to').value || fromVal;
+  if (!fromVal) fromVal = toVal;
+  if (!fromVal) return null;
+  if (fromVal > toVal) [fromVal, toVal] = [toVal, fromVal];
+  const fmt = v => v.split('-').reverse().join('.');
+  const label = fromVal===toVal ? fmt(fromVal) : `${fmt(fromVal)} - ${fmt(toVal)}`;
+  return { from: dayRange(fromVal).from, to: dayRange(toVal).to, fromVal, toVal, label };
+}
+
+function setDailyToday() {
+  buildDailyPresets();
+  document.getElementById('daily-preset').value = 'today';
+  applyDailyPreset();
 }
 
 let dailyResolved = [];
@@ -2360,7 +2435,7 @@ function toggleDailyActivity(i) {
   const cols = 'grid-template-columns:1.6fr 100px 100px 100px';
   const cell = 'padding:8px 12px;font-size:14px';
   el.innerHTML = !list.length
-    ? `<div style="padding:12px 16px;font-size:13px;color:var(--text3)">אין טיפולים בפעילות זו בתאריך הנבחר</div>`
+    ? `<div style="padding:12px 16px;font-size:13px;color:var(--text3)">אין טיפולים בפעילות זו בטווח הנבחר</div>`
     : `<div style="display:grid;${cols};font-size:12px;font-weight:700;color:var(--text3);border-bottom:1px solid var(--border)">
         <div style="${cell};font-size:12px">נציג</div>
         <div style="${cell};font-size:12px;text-align:center">טופלו</div>
@@ -2379,10 +2454,11 @@ function toggleDailyActivity(i) {
 }
 
 async function renderDaily() {
-  const dateVal = document.getElementById('daily-date').value;
-  if (!dateVal) return;
-  const dateLabel = dateVal.split('-').reverse().join('.');
-  const {from: dayStart, to: dayEnd} = dayRange(dateVal);
+  const rng = getDailyRange();
+  if (!rng) return;
+  const dateLabel = rng.label;
+  const {from: dayStart, to: dayEnd} = rng;
+  document.getElementById('daily-table').innerHTML = '<div class="loading"><div class="spinner"></div>טוען...</div>';
 
   const [addedRows, resolvedRows] = await Promise.all([
     sbAll(() => sb.from('yirutim').select('*').gte('created_at', dayStart).lte('created_at', dayEnd)),
@@ -2397,7 +2473,7 @@ async function renderDaily() {
   const totalResolved = resolvedRows.filter(r=>r.new_status==='טופל').length;
   const totalMiss = resolvedRows.filter(r=>r.new_status==='אין מענה').length;
   document.getElementById('daily-summary').innerHTML = `
-    <div class="s-card"><div class="s-label">תאריך</div><div class="s-val c-gray" style="font-size:20px">${dateLabel}</div></div>
+    <div class="s-card"><div class="s-label">${rng.fromVal===rng.toVal?'תאריך':'טווח תאריכים'}</div><div class="s-val c-gray" style="font-size:${rng.fromVal===rng.toVal?20:15}px">${dateLabel}</div></div>
     <div class="s-card"><div class="s-label">יירוטים שנוספו</div><div class="s-val c-blue">${totalAdded}</div><div class="s-sub">הוכנסו למערכת</div></div>
     <div class="s-card"><div class="s-label">טופלו</div><div class="s-val c-green">${totalResolved}</div><div class="s-sub">קיבלו מענה</div></div>
     <div class="s-card"><div class="s-label">אין מענה</div><div class="s-val c-gray">${totalMiss}</div></div>
@@ -2454,10 +2530,11 @@ async function renderDaily() {
 }
 
 function exportDailyExcel() {
-  const dateVal = document.getElementById('daily-date').value;
-  if (!dateVal) { toast('בחר תאריך תחילה'); return; }
-  const dateLabel = dateVal.split('-').reverse().join('.');
-  const {from: dayStart, to: dayEnd} = dayRange(dateVal);
+  const rng = getDailyRange();
+  if (!rng) { toast('בחר תאריך תחילה'); return; }
+  const dateLabel = rng.label;
+  const dateVal = rng.fromVal===rng.toVal ? rng.fromVal : `${rng.fromVal}_${rng.toVal}`;
+  const {from: dayStart, to: dayEnd} = rng;
   Promise.all([
     sbAll(() => sb.from('yirutim').select('*').gte('created_at',dayStart).lte('created_at',dayEnd)),
     sbAll(() => sb.from('yirutim_history').select('*').gte('changed_at',dayStart).lte('changed_at',dayEnd).neq('new_status','טרם טופל'))
@@ -2471,7 +2548,7 @@ function exportDailyExcel() {
     const ws=XLSX.utils.json_to_sheet(rows,{header:['#','פעילות','יירוטים שנוספו','טופלו','אין מענה']});
     ws['!cols']=[{wch:4},{wch:20},{wch:16},{wch:12},{wch:12}];
     const wb=XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb,ws,`דוח ${dateLabel}`);
+    XLSX.utils.book_append_sheet(wb,ws,`דוח ${dateLabel}`.replace(/\s/g,'').slice(0,31));
     XLSX.writeFile(wb,`דוח_יומי_${dateVal}.xlsx`);
     toast('הורד בהצלחה ✓');
   });
