@@ -755,11 +755,10 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
   <div class="dup-modal">
     <h3>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-      כפילות — הטלפון כבר קיים
+      שים לב — הלקוח הזה כבר קיים במערכת
     </h3>
-    <p>קיימת רשומה פתוחה (טרם טופלה) עם אותו מספר טלפון:</p>
+    <p style="font-weight:600;color:var(--text)">הלקוח ממתין לטיפול ועדיין לא טופל. יש להעביר את השיחה שלו לנציג אונליין לפני שנקבל תלונה.</p>
     <div class="dup-info" id="dup-info"></div>
-    <p style="font-size:13px;color:var(--text3)">יש לטפל ברשומה הקיימת תחילה.</p>
     <div class="modal-actions"><button class="btn primary" onclick="closeDup()">הבנתי</button></div>
   </div>
 </div>
@@ -2121,7 +2120,14 @@ async function saveAdd() {
     return;
   }
   const clean=cleanPhone;
-  const dup=records.find(r=>r.status==='טרם טופל'&&r.phone.replace(/[\s\-]/g,'')=== clean && r.activity===activity);
+  // Any pending record with this phone (any activity) — check live DB, fall back to local cache
+  const samePhone = r => r.status==='טרם טופל' && String(r.phone||'').replace(/[\s\-]/g,'')===clean;
+  let dup=null;
+  try {
+    const pending = await sbAll(() => sb.from('yirutim').select('id,name,phone,activity,created_at,status').eq('status','טרם טופל'));
+    dup = (pending||[]).find(samePhone) || null;
+  } catch(e) { dup = records.find(samePhone) || null; }
+  if (!dup) dup = records.find(samePhone) || null;
   if (dup){
     const dt=new Date(dup.created_at).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit'});
     document.getElementById('dup-info').innerHTML=`<div><strong>שם:</strong> ${dup.name}</div><div><strong>טלפון:</strong> ${dup.phone}</div><div><strong>פעילות:</strong> ${dup.activity}</div><div><strong>תאריך:</strong> ${dt}</div>`;
