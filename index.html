@@ -279,6 +279,52 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
 .badge-priority-high::before{content:'🔴';font-size:10px;}
 .agent-card.priority-high{border-right:4px solid #dc3545;background:#fffafa;}
 .agent-card.priority-high .agent-name::before{content:'🔴 ';}
+
+/* ===== LIVE DASHBOARD ===== */
+.ld-wrap{margin-bottom:2.25rem;}
+.ld-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px;}
+.ld-head h2{font-size:17px;font-weight:700;color:var(--text);}
+.ld-live{display:inline-flex;align-items:center;gap:7px;background:#fee2e2;color:#dc2626;font-weight:700;font-size:12px;padding:5px 12px;border-radius:99px;letter-spacing:.05em;}
+.ld-live i{width:8px;height:8px;border-radius:50%;background:#dc2626;animation:ldPulse 1.4s infinite;}
+@keyframes ldPulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.6)}70%{box-shadow:0 0 0 9px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+.ld-hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:14px;margin-bottom:16px;}
+.ld-kpi{border-radius:16px;padding:16px 18px;color:#fff;position:relative;overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.10);}
+.ld-kpi::after{content:'';position:absolute;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.12);left:-30px;bottom:-50px;}
+.ld-kpi .k-ico{position:absolute;left:14px;top:12px;font-size:24px;opacity:.55;}
+.ld-kpi .k-label{font-size:13px;font-weight:500;opacity:.92;}
+.ld-kpi .k-val{font-size:36px;font-weight:700;line-height:1.1;margin-top:6px;}
+.ld-kpi .k-sub{font-size:12px;opacity:.88;margin-top:3px;}
+.ld-g-blue{background:linear-gradient(135deg,#2554e8,#6a8dff);}
+.ld-g-purple{background:linear-gradient(135deg,#6d28d9,#a78bfa);}
+.ld-g-green{background:linear-gradient(135deg,#0f8a57,#3fd49a);}
+.ld-g-slate{background:linear-gradient(135deg,#475569,#94a3b8);}
+.ld-g-teal{background:linear-gradient(135deg,#0e7490,#22d3ee);}
+.ld-g-red{background:linear-gradient(135deg,#dc2626,#f59e0b);}
+.ld-g-ok{background:linear-gradient(135deg,#15803d,#86efac);}
+.ld-panel{background:var(--bg2);border:1px solid var(--border);border-radius:16px;padding:18px;box-shadow:var(--shadow);}
+.ld-title{font-size:15px;font-weight:700;color:var(--text);margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;}
+.ld-title small{font-size:12px;font-weight:500;color:var(--text3);}
+.ld-acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:12px;margin-bottom:16px;}
+.ld-act{background:var(--bg2);border:1px solid var(--border);border-top:5px solid var(--c);border-radius:14px;padding:14px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);transition:transform .15s;}
+.ld-act:hover{transform:translateY(-2px);box-shadow:var(--shadow-md);}
+.ld-act .a-name{font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;}
+.ld-act .a-wait{font-size:30px;font-weight:700;line-height:1;}
+.ld-act .a-wait span{font-size:12px;font-weight:500;color:var(--text3);margin-right:4px;}
+.ld-act .a-meta{font-size:12px;color:var(--text2);margin-top:6px;line-height:1.5;}
+.ld-chip{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;margin-top:5px;}
+.ld-grid{display:grid;grid-template-columns:1.7fr 1fr;gap:16px;margin-bottom:16px;}
+@media(max-width:900px){.ld-grid{grid-template-columns:1fr;}}
+.ld-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text2);}
+.ld-legend b{display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:5px;vertical-align:middle;}
+.ld-stack{display:flex;height:26px;border-radius:99px;overflow:hidden;background:var(--bg4);margin:6px 0 12px;}
+.ld-stack div{height:100%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:700;min-width:0;}
+.ld-lead{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
+.ld-lead .l-rank{width:26px;text-align:center;font-size:16px;font-weight:700;color:var(--text3);}
+.ld-lead .l-body{flex:1;min-width:0;}
+.ld-lead .l-name{font-size:13px;font-weight:600;color:var(--text);display:flex;justify-content:space-between;}
+.ld-lead .l-bar{height:8px;border-radius:99px;background:var(--bg4);margin-top:4px;overflow:hidden;}
+.ld-lead .l-bar div{height:100%;border-radius:99px;}
+.ld-empty{font-size:13px;color:var(--text3);padding:10px 0;}
 </style>
 </head>
 <body>
@@ -452,6 +498,7 @@ tr.sla-row:hover td{background:#fff5d6 !important;}
       </div>
       <div style="font-size:13px;color:var(--text3)" id="last-updated"></div>
     </div>
+    <div id="live-dash" class="ld-wrap"></div>
     <div class="summary-row" id="status-summary"></div>
     <div class="status-table-wrap" id="status-table"><div class="loading"><div class="spinner"></div>טוען...</div></div>
 
@@ -1848,7 +1895,168 @@ function updateTabCount(){
 }
 
 // ---- STATUS TAB ----
+// ===== LIVE DASHBOARD (תמונת מצב) =====
+const LD_COLORS = ['#3a6bff','#17a96e','#f59e0b','#8b5cf6','#ec4899','#06b6d4','#ef4444','#84cc16'];
+let ldHist = [], ldHistAt = 0, ldFetching = false;
+function ldEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+async function renderLiveDash(force=false) {
+  drawLiveDash();
+  if (ldFetching || (!force && Date.now()-ldHistAt < 15000)) return;
+  ldFetching = true;
+  try {
+    const {from, to} = dayRange(localDateStr(new Date()));
+    ldHist = await sbAll(() => sb.from('yirutim_history').select('id,agent_name,new_status,activity,changed_at')
+      .gte('changed_at', from).lte('changed_at', to).neq('new_status','טרם טופל'));
+    ldHistAt = Date.now();
+  } catch(e) {}
+  ldFetching = false;
+  if (currentTab==='status') drawLiveDash();
+}
+
+function ldDonut(pct, color) {
+  const r=28, c=2*Math.PI*r, off=c*(1-pct/100);
+  return `<svg width="74" height="74" viewBox="0 0 74 74" style="flex-shrink:0">
+    <circle cx="37" cy="37" r="${r}" fill="none" stroke="var(--bg4)" stroke-width="9"/>
+    <circle cx="37" cy="37" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round"
+      stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 37 37)" style="transition:stroke-dashoffset .6s"/>
+    <text x="37" y="41" text-anchor="middle" font-size="14" font-weight="700" fill="var(--text)" font-family="Heebo">${pct}%</text>
+  </svg>`;
+}
+
+function drawLiveDash() {
+  const el = document.getElementById('live-dash');
+  if (!el) return;
+  const todayStr = localDateStr(new Date());
+  const isToday = iso => iso && localDateStr(new Date(iso))===todayStr;
+  const pending = records.filter(r=>r.status==='טרם טופל');
+  const addedToday = records.filter(r=>isToday(r.created_at));
+  const doneToday = ldHist.filter(h=>h.new_status==='טופל');
+  const missToday = ldHist.filter(h=>h.new_status==='אין מענה');
+  const slaList = pending.filter(r=>calcBusinessHours(new Date(r.created_at))>SLA_HOURS);
+  const answerPct = (doneToday.length+missToday.length) ? Math.round(doneToday.length/(doneToday.length+missToday.length)*100) : 0;
+  const now = new Date();
+
+  // KPIs
+  const kpi = (cls,ico,label,val,sub='') => `<div class="ld-kpi ${cls}"><div class="k-ico">${ico}</div><div class="k-label">${label}</div><div class="k-val">${val}</div>${sub?`<div class="k-sub">${sub}</div>`:''}</div>`;
+  const hero = [
+    kpi('ld-g-blue','⏳','ממתינים עכשיו',pending.length,'בכל הפעילויות'),
+    kpi('ld-g-purple','📥','נוספו היום',addedToday.length,'יירוטים חדשים'),
+    kpi('ld-g-green','✅','טופלו היום',doneToday.length,'קיבלו מענה'),
+    kpi('ld-g-slate','📵','אין מענה היום',missToday.length,''),
+    kpi('ld-g-teal','🎯','אחוז מענה היום',answerPct+'%','טופל מתוך כל הפניות'),
+    slaList.length ? kpi('ld-g-red','🚨','חריגות SLA',slaList.length,'מעל 48 שע\' עסקיות') : kpi('ld-g-ok','🛡️','חריגות SLA',0,'הכל בזמן')
+  ].join('');
+
+  // Activity tiles
+  const acts = ACTIVITIES.map((act,i)=>{
+    const color = LD_COLORS[i%LD_COLORS.length];
+    const w = pending.filter(r=>r.activity===act);
+    const d = doneToday.filter(h=>h.activity===act).length;
+    const m = missToday.filter(h=>h.activity===act).length;
+    const a = addedToday.filter(r=>r.activity===act).length;
+    const sla = slaList.filter(r=>r.activity===act).length;
+    const pct = (d+m+w.length) ? Math.round((d+m)/(d+m+w.length)*100) : 100;
+    const waitColor = w.length>40?'#dc2626':w.length>20?'#d97706':'#0d6e47';
+    let oldest='';
+    if (w.length){
+      const o = w.reduce((x,y)=>new Date(x.created_at)<new Date(y.created_at)?x:y);
+      const days = Math.floor((Date.now()-new Date(o.created_at))/86400000);
+      oldest = `הוותיק: ${days===0?'היום':days===1?'אתמול':days+' ימים'}`;
+    }
+    const chip = sla ? `<span class="ld-chip" style="background:#fee2e2;color:#b91c1c">🚨 ${sla} חריגות SLA</span>`
+      : w.length>40 ? `<span class="ld-chip" style="background:#fff0f0;color:#b91c1c">עומס</span>`
+      : w.length>20 ? `<span class="ld-chip" style="background:#fff8ec;color:#92400e">גבוה</span>`
+      : `<span class="ld-chip" style="background:#eaf7f1;color:#0d6e47">תקין</span>`;
+    return `<div class="ld-act" style="--c:${color}">
+      ${ldDonut(pct,color)}
+      <div style="min-width:0">
+        <div class="a-name">${ldEsc(act)}</div>
+        <div class="a-wait" style="color:${waitColor}">${w.length}<span>ממתינים</span></div>
+        <div class="a-meta">היום: נוספו ${a} · טופלו ${d} · אין מענה ${m}${oldest?'<br>'+oldest:''}</div>
+        ${chip}
+      </div>
+    </div>`;
+  }).join('');
+
+  // Hourly chart (today)
+  const hAdd = Array(24).fill(0), hDone = Array(24).fill(0);
+  addedToday.forEach(r=>hAdd[new Date(r.created_at).getHours()]++);
+  doneToday.forEach(h=>hDone[new Date(h.changed_at).getHours()]++);
+  let h0=8, h1=Math.max(20, now.getHours());
+  for (let h=0;h<24;h++) if (hAdd[h]||hDone[h]) { h0=Math.min(h0,h); h1=Math.max(h1,h); }
+  const hours=[]; for(let h=h0;h<=h1;h++) hours.push(h);
+  const maxV = Math.max(1,...hours.map(h=>Math.max(hAdd[h],hDone[h])));
+  const W=640,H=210,pb=26,pt=18,slot=W/hours.length,bw=Math.min(16,slot/2.8);
+  const y = v => H-pb-(v/maxV)*(H-pb-pt);
+  const bars = hours.map((h,i)=>{
+    const cx = i*slot+slot/2, cur = h===now.getHours();
+    return `${cur?`<rect x="${i*slot+1}" y="${pt-10}" width="${slot-2}" height="${H-pb-pt+10}" fill="rgba(58,107,255,.07)" rx="6"/>`:''}
+      <rect x="${cx-bw-1}" y="${y(hAdd[h])}" width="${bw}" height="${H-pb-y(hAdd[h])}" rx="4" fill="#8b5cf6"><title>${h}:00 נוספו ${hAdd[h]}</title></rect>
+      <rect x="${cx+1}" y="${y(hDone[h])}" width="${bw}" height="${H-pb-y(hDone[h])}" rx="4" fill="#17a96e"><title>${h}:00 טופלו ${hDone[h]}</title></rect>
+      ${hAdd[h]?`<text x="${cx-bw/2-1}" y="${y(hAdd[h])-4}" text-anchor="middle" font-size="10" fill="#6d28d9" font-family="Heebo">${hAdd[h]}</text>`:''}
+      ${hDone[h]?`<text x="${cx+bw/2+1}" y="${y(hDone[h])-4}" text-anchor="middle" font-size="10" fill="#0f8a57" font-family="Heebo">${hDone[h]}</text>`:''}
+      <text x="${cx}" y="${H-8}" text-anchor="middle" font-size="11" fill="${cur?'#3a6bff':'#9399b0'}" font-weight="${cur?700:400}" font-family="Heebo">${h}:00</text>`;
+  }).join('');
+  const chart = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr">
+    <line x1="0" y1="${H-pb}" x2="${W}" y2="${H-pb}" stroke="var(--border2)"/>${bars}</svg>`;
+
+  // Pending age distribution
+  const buckets = [
+    {label:'היום',color:'#17a96e',n:0},{label:'1-2 ימים',color:'#3a6bff',n:0},
+    {label:'3-5 ימים',color:'#f59e0b',n:0},{label:'חריגת SLA',color:'#dc2626',n:0}];
+  pending.forEach(r=>{
+    if (calcBusinessHours(new Date(r.created_at))>SLA_HOURS) return buckets[3].n++;
+    const days = Math.floor((Date.now()-new Date(r.created_at))/86400000);
+    if (days<1) buckets[0].n++; else if (days<=2) buckets[1].n++; else buckets[2].n++;
+  });
+  const totP = pending.length || 1;
+  const stack = pending.length
+    ? `<div class="ld-stack">${buckets.filter(b=>b.n).map(b=>`<div style="width:${b.n/totP*100}%;background:${b.color}" title="${b.label}: ${b.n}">${b.n/totP>0.07?b.n:''}</div>`).join('')}</div>
+       <div class="ld-legend">${buckets.map(b=>`<span><b style="background:${b.color}"></b>${b.label}: <strong>${b.n}</strong></span>`).join('')}</div>`
+    : `<div class="ld-empty">🎉 אין לקוחות ממתינים כרגע</div>`;
+
+  // Agents leaderboard (today)
+  const am = {};
+  ldHist.forEach(h=>{ const n=h.agent_name||'מנהל / לא ידוע'; (am[n]=am[n]||{n,d:0,m:0}); h.new_status==='טופל'?am[n].d++:am[n].m++; });
+  const leaders = Object.values(am).sort((a,b)=>(b.d+b.m)-(a.d+a.m)).slice(0,6);
+  const maxL = Math.max(1,...leaders.map(a=>a.d+a.m));
+  const medals=['🥇','🥈','🥉'];
+  const lead = leaders.length ? leaders.map((a,i)=>`<div class="ld-lead">
+      <div class="l-rank">${medals[i]||i+1}</div>
+      <div class="l-body">
+        <div class="l-name"><span>${ldEsc(a.n)}</span><span style="color:var(--text2)">${a.d+a.m} <small style="color:var(--text3);font-weight:400">(${a.d} טופלו)</small></span></div>
+        <div class="l-bar"><div style="width:${(a.d+a.m)/maxL*100}%;background:linear-gradient(90deg,${LD_COLORS[i%LD_COLORS.length]},${LD_COLORS[(i+3)%LD_COLORS.length]})"></div></div>
+      </div></div>`).join('')
+    : `<div class="ld-empty">עדיין אין טיפולים היום</div>`;
+
+  el.innerHTML = `
+    <div class="ld-head">
+      <h2>📊 דשבורד אונליין</h2>
+      <span class="ld-live"><i></i>LIVE · ${now.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})}</span>
+    </div>
+    <div class="ld-hero">${hero}</div>
+    <div class="ld-acts">${acts}</div>
+    <div class="ld-grid">
+      <div class="ld-panel">
+        <div class="ld-title">פעילות לפי שעה — היום
+          <span class="ld-legend"><span><b style="background:#8b5cf6"></b>נוספו</span><span><b style="background:#17a96e"></b>טופלו</span></span></div>
+        ${chart}
+      </div>
+      <div class="ld-panel">
+        <div class="ld-title">🏆 מובילי היום <small>טיפולים</small></div>
+        ${lead}
+      </div>
+    </div>
+    <div class="ld-panel">
+      <div class="ld-title">⏱️ זמן המתנה של הממתינים <small>${pending.length} לקוחות</small></div>
+      ${stack}
+    </div>`;
+}
+setInterval(()=>{ if (currentTab==='status') renderLiveDash(true); }, 60000);
+
 function renderStatusTab() {
+  renderLiveDash();
   document.getElementById('last-updated').textContent='עודכן: '+new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
   const gWait=records.filter(r=>r.status==='טרם טופל').length;
   const gDone=records.filter(r=>r.status==='טופל').length;
