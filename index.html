@@ -851,6 +851,8 @@ const SLA_HOURS = 48;
 let sb, records = [], currentFilter = 'all', currentTab = 'records', statusFilter = 'טרם טופל';
 let agentFilter = 'all';
 let currentAgent = null;
+let agentToken = null;   // טוקן סשן נציג (מ-agent_login), בזיכרון בלבד
+let agentPoll = null;
 let allAgents = [];
 let rtChannel = null;
 let currentManagerName = null;
@@ -860,11 +862,12 @@ const PAGE_SIZE = 50;
 let currentPage = 1;
 
 // Supabase מחזיר עד 1000 שורות לבקשה — שולף את כל הדפים
-async function sbAll(build) {
+async function sbAll(build, onError) {
   const size = 1000;
   let all = [], from = 0;
   while (true) {
     const {data, error} = await build().order('id').range(from, from+size-1); // id = סדר יציב בין דפים
+    if (error && onError) onError(error);
     if (error || !data) break;
     all = all.concat(data);
     if (data.length < size) break;
@@ -872,6 +875,9 @@ async function sbAll(build) {
   }
   return all;
 }
+
+// הימלטות HTML לכל טקסט של לקוח/נציג שנכנס ל-innerHTML
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
 // תאריך מקומי בפורמט YYYY-MM-DD
 function localDateStr(d) {
@@ -886,8 +892,8 @@ function dayRange(dateVal) {
 
 window.addEventListener('DOMContentLoaded', async () => {
   sb = window.supabase.createClient(SB_URL, SB_KEY);
-  // Load agents for login list
-  const {data} = await sb.from('agents').select('*').eq('active', true).order('name');
+  // Load agents for login list (id + name only, via RPC — no direct table access)
+  const {data} = await sb.rpc('agent_login_list');
   allAgents = data || [];
   populateAgentList(allAgents);
 
@@ -1056,13 +1062,18 @@ async function doLogin() {
   if (!agentId) { errEl.textContent='בחר שם תחילה'; errEl.style.display='block'; return; }
   const pin = ['pin0','pin1','pin2','pin3'].map(id=>document.getElementById(id).value).join('');
   if (pin.length < 4) { errEl.textContent='יש להזין 4 ספרות'; errEl.style.display='block'; return; }
-  const agent = allAgents.find(a => String(a.id) === String(agentId));
-  if (!agent || agent.pin !== pin) {
-    errEl.textContent='PIN שגוי — נסה שנית';
+  // אימות PIN בצד השרת (bcrypt + הגבלת ניסיונות) — מחזיר טוקן סשן
+  const {data: res, error: loginErr} = await sb.rpc('agent_login', {p_agent_id: Number(agentId), p_pin: pin});
+  if (loginErr || !res || !res.ok) {
+    errEl.textContent = res && res.error==='locked'
+      ? 'יותר מדי ניסיונות שגויים — נסה שוב בעוד 15 דקות'
+      : (loginErr ? 'שגיאת תקשורת — נסה שנית' : 'PIN שגוי — נסה שנית');
     errEl.style.display='block';
     ['pin0','pin1','pin2','pin3'].forEach(id=>{document.getElementById(id).value='';});
     document.getElementById('pin0').focus(); return;
   }
+  agentToken = res.token;
+  const agent = res.agent;
   currentAgent = agent;
   const agentDepts = (agent.depts||[]).filter(d=>ACTIVITIES.includes(d));
   agentFilter = agentDepts.length===1 ? agentDepts[0] : 'all';
@@ -1070,9 +1081,20 @@ async function doLogin() {
   document.getElementById('agent-app').style.display = 'block';
   document.querySelector('.agent-brand div div:first-child').textContent = `שלום, ${agent.name}`;
   loadAgentRecords();
-  if (rtChannel) sb.removeChannel(rtChannel);
-  rtChannel = sb.channel('rt-agent-'+Date.now()).on('postgres_changes',{event:'*',schema:'public',table:'yirutim'},()=>loadAgentRecords(true)).subscribe();
-  setInterval(()=>loadAgentRecords(true), 300000);
+  // אין גישת realtime לנציג (anon חסום מהטבלה) — רענון כל דקה במקום
+  if (rtChannel) { sb.removeChannel(rtChannel); rtChannel = null; }
+  if (agentPoll) clearInterval(agentPoll);
+  agentPoll = setInterval(()=>loadAgentRecords(true), 60000);
+}
+
+// הסשן פג (12 שעות) או הנציג הושבת — חזרה למסך כניסה
+function agentSessionExpired() {
+  if (!currentAgent) return;
+  agentLogout();
+  const errEl = document.getElementById('login-error');
+  showAgentLogin();
+  errEl.textContent = 'החיבור פג — יש להתחבר מחדש';
+  errEl.style.display = 'block';
 }
 
 async function loadRecords(silent=false) {
@@ -1095,9 +1117,11 @@ async function loadRecords(silent=false) {
 
 // ===== AGENT MODE FUNCTIONS =====
 async function loadAgentRecords(silent=false) {
-  const {data} = await sb.from('yirutim').select('*')
-    .eq('status','טרם טופל')
-    .order('created_at',{ascending:true});
+  if (!agentToken) return;
+  let expired = false;
+  const data = await sbAll(() => sb.rpc('agent_list_yirutim', {p_token: agentToken}),
+    err => { if (/invalid_session/.test(err.message||'')) expired = true; });
+  if (expired) { agentSessionExpired(); return; }
   // Sort: high priority first, then by date (oldest first)
   const sorted = (data||[]).sort((a,b)=>{
     const ap = a.priority==='גבוהה' ? 0 : 1;
@@ -1174,18 +1198,18 @@ function renderAgent() {
     return `<div class="agent-card${isOverdue?' sla-card-row':''}${isHigh?' priority-high':''}" id="acard-${r.id}">
       <div class="agent-card-top">
         <div>
-          <div class="agent-name">${r.name} ${isOverdue?'<span class="agent-sla-warn">⏱ SLA</span>':''}${isHigh?'<span class="badge-priority-high">עדיפות גבוהה</span>':''}</div>
-          <div class="agent-phone">${r.phone}</div>
+          <div class="agent-name">${esc(r.name)} ${isOverdue?'<span class="agent-sla-warn">⏱ SLA</span>':''}${isHigh?'<span class="badge-priority-high">עדיפות גבוהה</span>':''}</div>
+          <div class="agent-phone">${esc(r.phone)}</div>
         </div>
         <span class="age-badge ${ageCls}">${ageLabel}</span>
       </div>
       <div class="agent-meta">
-        <span class="b-act">${r.activity}</span>
+        <span class="b-act">${esc(r.activity)}</span>
         <span style="font-size:12px;color:var(--text3)">${dateStr}</span>
-        ${r.note?`<span style="font-size:12px;color:var(--text2);background:var(--bg3);padding:2px 8px;border-radius:6px;border:1px solid var(--border2)">📝 ${r.note}</span>`:''}
+        ${r.note?`<span style="font-size:12px;color:var(--text2);background:var(--bg3);padding:2px 8px;border-radius:6px;border:1px solid var(--border2)">📝 ${esc(r.note)}</span>`:''}
       </div>
       <div class="agent-actions" id="aactions-${r.id}">
-        <a class="agent-btn call" href="tel:${r.phone.replace(/[\s\-]/g,'')}">
+        <a class="agent-btn call" href="tel:${esc(String(r.phone||'').replace(/[^\d+*#]/g,''))}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.07 9.81 19.79 19.79 0 01.34 1.18 2 2 0 012.33 0h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L6.56 7.66a16 16 0 006.78 6.78l1.02-1.02a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z"/></svg>
           התקשר
         </a>
@@ -1208,28 +1232,23 @@ async function agentStatus(id, newStatus, oldStatus, btn) {
   const actions = document.getElementById('aactions-'+id);
   actions.querySelectorAll('button').forEach(b=>b.disabled=true);
 
-  const rec = records.find(r=>r.id===id);
-  const now = new Date().toISOString();
   const agentName = currentAgent ? currentAgent.name : null;
 
-  const {error} = await sb.from('yirutim').update({
-    status: newStatus,
-    status_changed_at: now,
-    handled_by: agentName
-  }).eq('id',id);
-  if (error) { toast('שגיאה בעדכון'); actions.querySelectorAll('button').forEach(b=>b.disabled=false); return; }
-
-  // Log history with agent name
-  if (rec) await sb.from('yirutim_history').insert([{
-    yirutim_id:id, phone:rec.phone, name:rec.name,
-    activity:rec.activity, old_status:oldStatus, new_status:newStatus,
-    agent_name: agentName
-  }]);
+  // עדכון סטטוס + רישום היסטוריה מתבצעים בשרת (RPC מאומת בטוקן)
+  const {data: res, error} = await sb.rpc('agent_set_status', {p_token: agentToken, p_id: String(id), p_status: newStatus});
+  if (error && /invalid_session/.test(error.message||'')) { agentSessionExpired(); return; }
+  if (error || !res || !res.ok) {
+    if (res && (res.error==='already_handled' || res.error==='not_found')) {
+      toast(res.handled_by ? `היירוט כבר טופל ע"י ${res.handled_by}` : 'היירוט כבר טופל');
+      records = records.filter(r=>r.id!==id); renderAgent(); return;
+    }
+    toast('שגיאה בעדכון'); actions.querySelectorAll('button').forEach(b=>b.disabled=false); return;
+  }
 
   // Show success overlay
   const overlay = newStatus==='טופל'
-    ? `<div class="agent-done-overlay"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>טופל ע"י ${agentName||''} ✓</div>`
-    : `<div class="agent-miss-overlay"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13.73 21a2 2 0 01-3.46 0l-8.2-14c-.89-1.53.3-3.44 2-3h18a2 2 0 012 3z"/></svg>אין מענה — ${agentName||''}</div>`;
+    ? `<div class="agent-done-overlay"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>טופל ע"י ${esc(agentName)} ✓</div>`
+    : `<div class="agent-miss-overlay"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13.73 21a2 2 0 01-3.46 0l-8.2-14c-.89-1.53.3-3.44 2-3h18a2 2 0 012 3z"/></svg>אין מענה — ${esc(agentName)}</div>`;
   actions.innerHTML = overlay;
 
   setTimeout(()=>{
@@ -1250,6 +1269,9 @@ async function managerLogout() {
 }
 
 function agentLogout() {
+  if (agentToken) sb.rpc('agent_logout', {p_token: agentToken}).then(()=>{}, ()=>{});
+  agentToken = null;
+  if (agentPoll) { clearInterval(agentPoll); agentPoll = null; }
   currentAgent = null; agentFilter = 'all';
   document.getElementById('agent-app').style.display = 'none';
   ['pin0','pin1','pin2','pin3'].forEach(id=>{document.getElementById(id).value='';});
@@ -1318,7 +1340,7 @@ async function loadAgentTreatedCounts() {
 }
 
 async function loadAgentsMgr() {
-  const {data} = await sb.from('agents').select('*').order('name');
+  const {data} = await sb.from('agents').select('id,name,depts,active').order('name'); // pin/pin_hash לא נגישים
   allAgents = data || [];
 
   // last login (last history entry per agent)
@@ -1379,7 +1401,7 @@ function renderAgentsMgr() {
     <div class="s-card"><div class="s-label">פעילים</div><div class="s-val c-green">${active}</div></div>
     <div class="s-card"><div class="s-label">מושבתים</div><div class="s-val c-gray">${allAgents.length-active}</div></div>
     <div class="s-card"><div class="s-label">טיפולים ${periodLabel} (סה"כ)</div><div class="s-val c-blue">${totalT}</div></div>
-    ${topAgent&&topAgent._treated>0?`<div class="s-card"><div class="s-label">מוביל ${periodLabel}</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${topAgent.name}</div><div class="s-sub">${topAgent._treated} טיפולים</div></div>`:''}
+    ${topAgent&&topAgent._treated>0?`<div class="s-card"><div class="s-label">מוביל ${periodLabel}</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${esc(topAgent.name)}</div><div class="s-sub">${topAgent._treated} טיפולים</div></div>`:''}
   `;
 
   const container = document.getElementById('agents-mgr-list');
@@ -1406,9 +1428,9 @@ function renderAgentsMgr() {
         const lastColor = daysSince===null?'var(--text3)':daysSince>14?'var(--red)':daysSince>7?'var(--amber)':'var(--green)';
         return `
         <div class="admin-row" style="grid-template-columns:1.5fr 60px 1.3fr 110px 90px 90px 140px;${!a.active?'opacity:0.55':''}">
-          <div style="font-weight:600;font-size:14px">${a.name}</div>
-          <div style="font-family:monospace;font-size:14px;color:var(--text2)">${a.pin}</div>
-          <div style="font-size:12px;color:var(--text2);line-height:1.5">${(a.depts||[]).join(', ')||'—'}</div>
+          <div style="font-weight:600;font-size:14px">${esc(a.name)}</div>
+          <div style="font-family:monospace;font-size:14px;color:var(--text3)" title="PIN מוצפן — לשינוי: עריכה">••••</div>
+          <div style="font-size:12px;color:var(--text2);line-height:1.5">${esc((a.depts||[]).join(', ')||'—')}</div>
           <div style="text-align:center;font-weight:700;font-size:16px;color:${a._treated>0?'var(--green)':'var(--text3)'}">${a._treated}</div>
           <div style="font-size:12px;color:${lastColor};font-weight:500">${lastStr}</div>
           <div><span class="agent-active-dot ${a.active?'on':'off'}" style="margin-left:4px"></span>${a.active?'פעיל':'מושבת'}</div>
@@ -1481,14 +1503,14 @@ function exportAgentsExcel() {
   if(!allAgents.length){toast('אין נציגים לייצוא');return;}
   const treatedCol='טיפולים '+getAgentMgrPeriodLabel();
   const rows=allAgents.map((a,i)=>({
-    '#':i+1,'שם':a.name,'PIN':a.pin,
+    '#':i+1,'שם':a.name,
     'פעילויות':(a.depts||[]).join(', '),
     'סטטוס':a.active?'פעיל':'מושבת',
     [treatedCol]:a._treated||0,
     'כניסה אחרונה':a._lastLogin?new Date(a._lastLogin).toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit'}):'—'
   }));
-  const ws=XLSX.utils.json_to_sheet(rows,{header:['#','שם','PIN','פעילויות','סטטוס',treatedCol,'כניסה אחרונה']});
-  ws['!cols']=[{wch:4},{wch:22},{wch:8},{wch:40},{wch:10},{wch:16},{wch:14}];
+  const ws=XLSX.utils.json_to_sheet(rows,{header:['#','שם','פעילויות','סטטוס',treatedCol,'כניסה אחרונה']});
+  ws['!cols']=[{wch:4},{wch:22},{wch:40},{wch:10},{wch:16},{wch:14}];
   const wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'נציגים');
   XLSX.writeFile(wb,`נציגים_${new Date().toLocaleDateString('he-IL').replace(/\//g,'-')}.xlsx`);
@@ -1599,7 +1621,7 @@ async function loadAgentPerf() {
     <div class="s-card"><div class="s-label">טופלו</div><div class="s-val c-green">${doneAll}</div></div>
     <div class="s-card"><div class="s-label">אין מענה</div><div class="s-val c-gray">${missAll}</div></div>
     <div class="s-card"><div class="s-label">נציגים פעילים</div><div class="s-val c-gray">${rows.length}</div></div>
-    ${topAgent ? `<div class="s-card" style="background:var(--green-bg);border-color:var(--green-border)"><div class="s-label">מוביל התקופה</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${topAgent.name}</div><div class="s-sub">${topAgent.total} פעולות</div></div>` : ''}
+    ${topAgent ? `<div class="s-card" style="background:var(--green-bg);border-color:var(--green-border)"><div class="s-label">מוביל התקופה</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${esc(topAgent.name)}</div><div class="s-sub">${topAgent.total} פעולות</div></div>` : ''}
   `;
 
   if (!rows.length) {
@@ -1622,7 +1644,7 @@ async function loadAgentPerf() {
       return `
       <div class="st-row" style="grid-template-columns:36px 1.6fr 100px 100px 100px 120px">
         <div class="st-cell" style="color:var(--text3);font-size:13px">${medal||i+1}</div>
-        <div class="st-cell" style="font-weight:600;font-size:15px">${r.name}</div>
+        <div class="st-cell" style="font-weight:600;font-size:15px">${esc(r.name)}</div>
         <div class="st-cell" style="text-align:center"><span class="num-blue">${r.total}</span></div>
         <div class="st-cell" style="text-align:center"><span class="num-green">${r.done}</span></div>
         <div class="st-cell" style="text-align:center"><span class="num-gray">${r.miss}</span></div>
@@ -1674,7 +1696,7 @@ async function loadInterceptorPerf() {
   document.getElementById('interceptor-summary-cards').innerHTML = `
     <div class="s-card"><div class="s-label">סה"כ יירוטים</div><div class="s-val c-blue">${totalAll}</div></div>
     <div class="s-card"><div class="s-label">מיירטים פעילים</div><div class="s-val c-gray">${rows.length}</div></div>
-    ${top?`<div class="s-card" style="background:var(--green-bg);border-color:var(--green-border)"><div class="s-label">מוביל התקופה</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${top.name}</div><div class="s-sub">${top.total} יירוטים</div></div>`:''}
+    ${top?`<div class="s-card" style="background:var(--green-bg);border-color:var(--green-border)"><div class="s-label">מוביל התקופה</div><div style="font-size:15px;font-weight:700;color:var(--green);margin-top:4px">${esc(top.name)}</div><div class="s-sub">${top.total} יירוטים</div></div>`:''}
   `;
   if (!rows.length) { tableEl.innerHTML='<div class="empty-state" style="padding:2rem;text-align:center;color:var(--text3)">אין נתונים לתקופה זו</div>'; return; }
   tableEl.innerHTML = `
@@ -1689,7 +1711,7 @@ async function loadInterceptorPerf() {
       const medal = i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
       return `<div class="st-row" style="grid-template-columns:36px 1.6fr 120px 120px">
         <div class="st-cell" style="color:var(--text3);font-size:13px">${medal||i+1}</div>
-        <div class="st-cell" style="font-weight:600;font-size:15px">${r.name}</div>
+        <div class="st-cell" style="font-weight:600;font-size:15px">${esc(r.name)}</div>
         <div class="st-cell" style="text-align:center"><span class="num-blue">${r.total}</span></div>
         <div class="st-cell" style="text-align:center">
           <span style="font-weight:600;color:var(--text2)">${pct}%</span>
@@ -1777,7 +1799,7 @@ function renderSLA() {
   const banner = document.getElementById('sla-banner');
   if (overdue.length) {
     banner.classList.add('show');
-    const names = overdue.slice(0,3).map(r=>r.name).join(', ');
+    const names = overdue.slice(0,3).map(r=>esc(r.name)).join(', ');
     const more = overdue.length>3 ? ` ועוד ${overdue.length-3}` : '';
     document.getElementById('sla-banner-text').innerHTML =
       `<span>${overdue.length} יירוטים ממתינים מעל 48 שעות עסקיות — </span><span class="sla-detail">${names}${more}</span>`;
@@ -1820,7 +1842,7 @@ function statusPicker(r) {
                     d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
     const tsCls = r.status==='טופל' ? 'ts-done' : 'ts-miss';
     const agentLine = r.handled_by
-      ? `<div class="status-ts" style="color:var(--text2);font-weight:600">👤 ${r.handled_by}</div>`
+      ? `<div class="status-ts" style="color:var(--text2);font-weight:600">👤 ${esc(r.handled_by)}</div>`
       : '';
     tsBlock = `<div class="status-ts ${tsCls}" id="ts-${r.id}">${dateStr}</div>${agentLine}`;
   }
@@ -1857,12 +1879,12 @@ function renderTable() {
     const isOverdue=overdueIds.has(r.id);
     return `<tr${isOverdue?' class="sla-row"':''}>
       <td style="color:var(--text3);font-size:12px">${start+i+1}</td>
-      <td style="font-weight:600">${r.name}${isOverdue?'<span class="sla-badge">⏱ SLA</span>':''}${r.priority==='גבוהה'?'<span class="badge-priority-high" style="margin-right:4px">גבוהה</span>':''}</td>
-      <td><span class="phone-cell">${r.phone}</span></td>
-      <td><span class="b-act">${r.activity}</span></td>
+      <td style="font-weight:600">${esc(r.name)}${isOverdue?'<span class="sla-badge">⏱ SLA</span>':''}${r.priority==='גבוהה'?'<span class="badge-priority-high" style="margin-right:4px">גבוהה</span>':''}</td>
+      <td><span class="phone-cell">${esc(r.phone)}</span></td>
+      <td><span class="b-act">${esc(r.activity)}</span></td>
       <td style="font-size:12px;color:var(--text3)">${dateStr}</td>
       <td>${ageBadge(r.created_at)}</td>
-      <td style="font-size:12px;color:var(--text2);font-weight:500">${r.intercepted_by||'—'}</td>
+      <td style="font-size:12px;color:var(--text2);font-weight:500">${esc(r.intercepted_by||'—')}</td>
       <td>${statusPicker(r)}</td>
       <td><button class="del-btn" onclick="deleteRecord('${r.id}')" title="מחק"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4h4v2"/></svg></button></td>
     </tr>`;
@@ -2169,7 +2191,7 @@ function renderStatusTab() {
       return `
     <div class="st-row${r.isOverdue?' sla-over':''}">
       <div class="st-cell">
-        <div class="activity-name">${r.act}${r.slaCount>0?` <span class="sla-badge">⏱ ${r.slaCount}</span>`:''}</div>
+        <div class="activity-name">${esc(r.act)}${r.slaCount>0?` <span class="sla-badge">⏱ ${r.slaCount}</span>`:''}</div>
         <div class="mini-bar">
           <div class="mini-seg" style="width:${Math.max(r.wPct,5)}px;background:#3a6bff;opacity:0.7"></div>
           <div class="mini-seg" style="width:${Math.max(r.pct,5)}px;background:#17a96e;opacity:0.7"></div>
@@ -2238,12 +2260,12 @@ async function renderHistory() {
         new Date(r.changed_at).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
       return `<tr>
         <td style="font-size:12px;color:var(--text3)">${created}</td>
-        <td style="font-weight:600">${r.name||'—'}</td>
-        <td><span class="phone-cell">${r.phone}</span></td>
-        <td><span class="b-act">${r.activity||'—'}</span></td>
+        <td style="font-weight:600">${esc(r.name||'—')}</td>
+        <td><span class="phone-cell">${esc(r.phone)}</span></td>
+        <td><span class="b-act">${esc(r.activity||'—')}</span></td>
         <td>${statusBadge(r.old_status)}</td>
         <td>${statusBadge(r.new_status)}</td>
-        <td style="font-size:12px;color:var(--text2);font-weight:500">${r.agent_name||'—'}</td>
+        <td style="font-size:12px;color:var(--text2);font-weight:500">${esc(r.agent_name||'—')}</td>
         <td style="font-size:12px;color:var(--text2);font-weight:500">${changed}</td>
       </tr>`;
     }).join('');
@@ -2259,9 +2281,9 @@ async function renderHistory() {
         : '—';
       return `<tr>
         <td style="font-size:12px;color:var(--text3)">${created}</td>
-        <td style="font-weight:600">${r.name}</td>
-        <td><span class="phone-cell">${r.phone}</span></td>
-        <td><span class="b-act">${r.activity}</span></td>
+        <td style="font-weight:600">${esc(r.name)}</td>
+        <td><span class="phone-cell">${esc(r.phone)}</span></td>
+        <td><span class="b-act">${esc(r.activity)}</span></td>
         <td><span style="color:var(--text3)">—</span></td>
         <td>${statusBadge(r.status)}</td>
         <td style="font-size:12px;color:var(--text2);font-weight:500">${changedStr}</td>
@@ -2363,7 +2385,7 @@ async function saveAdd() {
   if (dup){
     const dupD=new Date(dup.created_at);
     const dt=dupD.toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit'})+' · '+dupD.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
-    document.getElementById('dup-info').innerHTML=`<div><strong>שם:</strong> ${dup.name}</div><div><strong>טלפון:</strong> ${dup.phone}</div><div><strong>פעילות:</strong> ${dup.activity}</div><div><strong>תאריך ושעה:</strong> ${dt}</div>`;
+    document.getElementById('dup-info').innerHTML=`<div><strong>שם:</strong> ${esc(dup.name)}</div><div><strong>טלפון:</strong> ${esc(dup.phone)}</div><div><strong>פעילות:</strong> ${esc(dup.activity)}</div><div><strong>תאריך ושעה:</strong> ${dt}</div>`;
     closeAdd(); document.getElementById('modal-dup').classList.add('open'); return;
   }
   const priority = document.querySelector('input[name="priority"]:checked')?.value || 'רגילה';
@@ -2677,7 +2699,7 @@ function toggleDailyActivity(i) {
       </div>
       ${list.map(a=>`
       <div style="display:grid;${cols};border-bottom:1px solid var(--border)">
-        <div style="${cell};font-weight:600">👤 ${a.name}</div>
+        <div style="${cell};font-weight:600">👤 ${esc(a.name)}</div>
         <div style="${cell};text-align:center"><span class="num-green">${a.done}</span></div>
         <div style="${cell};text-align:center"><span class="num-gray">${a.miss}</span></div>
         <div style="${cell};text-align:center;font-weight:700;color:var(--text2)">${a.total}</div>
@@ -2742,7 +2764,7 @@ async function renderDaily() {
       </div>`;
       return `
     <div class="st-row" style="grid-template-columns:1.6fr 100px 100px 100px 100px 100px;cursor:pointer" onclick="toggleDailyActivity(${i})" title="לחץ לפירוט לפי נציג">
-      <div class="st-cell"><div class="activity-name"><span id="daily-arrow-${i}" style="color:var(--accent);margin-left:6px">◂</span>${r.act}</div></div>
+      <div class="st-cell"><div class="activity-name"><span id="daily-arrow-${i}" style="color:var(--accent);margin-left:6px">◂</span>${esc(r.act)}</div></div>
       <div class="st-cell" style="text-align:center"><span class="num-blue">${r.added}</span></div>
       <div class="st-cell" style="text-align:center"><span class="num-green">${r.done}</span></div>
       <div class="st-cell" style="text-align:center"><span class="num-gray">${r.miss}</span></div>
